@@ -113,6 +113,28 @@ function parseAiResponse(aiResponse, fallbackDetails) {
     return { companyName, customerName, jobType, dueDate, jobNumber, jobDetails };
 }
 
+function getMissingInfoQuestions(parsed) {
+    const questions = [];
+
+    if (parsed.companyName === 'ไม่ระบุ') {
+        questions.push('เป็นงานของบริษัทอะไรครับ?');
+    }
+    if (parsed.customerName === 'ไม่ระบุ') {
+        questions.push('ชื่อลูกค้าอะไรครับ?');
+    }
+    if (parsed.jobType === 'ไม่ระบุ') {
+        questions.push('งานนี้เป็นงานทำใหม่ แก้ไขหรือเขียนแบบครับ?');
+    }
+    if (parsed.dueDate === 'ไม่ระบุ') {
+        questions.push('กำหนดส่งวันไหนครับ?');
+    }
+    if (parsed.jobDetails === 'ไม่ระบุ') {
+        questions.push('ขอรายละเอียดข้อมูลที่ไม่ครบหน่อยครับ?');
+    }
+
+    return questions;
+}
+
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -151,7 +173,6 @@ client.on('messageCreate', async message => {
         
         let postData = postDataMap.get(threadId);
         
-        // ถ้าไม่มีข้อมูลใน Map (เช่น บอทรีสตาร์ท หรือสร้างโพสต์ใหม่แกะกล่อง) ให้เช็คย้อนหลังในแชท
         if (!postData) {
             let hasBeenConfirmed = false;
             try {
@@ -168,7 +189,6 @@ client.on('messageCreate', async message => {
                 console.error("Error checking past messages:", e);
             }
 
-            // [จุดสำคัญ] พยายามดึงข้อความเริ่มต้น (Starter Message) ของเธรดมาเก็บไว้ด้วย เพื่อไม่ให้โพสต์ใหม่ข้อความหาย
             let initialContents = [messagePayload];
             try {
                 if (message.channel.starterMessageId) {
@@ -183,7 +203,6 @@ client.on('messageCreate', async message => {
                                 }
                             }
                         }
-                        // เอาข้อความเปิดโพสต์ขึ้นก่อน แล้วตามด้วยข้อความปัจจุบัน
                         initialContents = [starterPayload, messagePayload];
                     }
                 }
@@ -203,7 +222,6 @@ client.on('messageCreate', async message => {
             };
             postDataMap.set(threadId, postData);
 
-            // ถ้ายังไม่เคยยืนยัน ให้ส่งปุ่ม "ยืนยันข้อมูลและสรุปงาน" ออกมาทันที
             if (!hasBeenConfirmed) {
                 const row = new ActionRowBuilder().addComponents(
                     new ButtonBuilder()
@@ -220,7 +238,6 @@ client.on('messageCreate', async message => {
             }
         }
 
-        // [ปลดล็อกให้ทุกคนในเธรดช่วยกันพิมพ์อัปเดตข้อมูลพร้อมเด้งปุ่มเรียกอัปเดตได้ทันที]
         if (postData.isConfirmed) {
             postData.pendingUpdateContent = messagePayload.content;
             postData.pendingUpdateImages = messagePayload.images;
@@ -241,7 +258,6 @@ client.on('messageCreate', async message => {
                 components: [updateRow]
             });
         } else {
-            // ถ้ายังไม่ยืนยัน ให้เก็บสะสมข้อความต่อ
             postData.contents.push(messagePayload);
         }
     }
@@ -268,16 +284,13 @@ client.on('interactionCreate', async interaction => {
         });
 
         try {
-            // [จุดแก้หลัก] ดึงข้อความทั้งหมดในเธรดนี้ย้อนหลังมาวิเคราะห์รวดเดียว (สูงสุด 50 ข้อความ)
             const fetchedMessages = await interaction.channel.messages.fetch({ limit: 50 });
             
             let allTextParts = [];
             let allImageParts = [];
 
-            // วนลูปเก็บข้อความและรูปภาพทั้งหมดจากเก่าไปใหม่ เพื่อให้เรียงลำดับถูกต้อง
             const sortedMessages = Array.from(fetchedMessages.values()).reverse();
             for (const msg of sortedMessages) {
-                // ข้ามข้อความของบอทเอง เอาเฉพาะข้อความของคนส่ง
                 if (msg.author.id === client.user.id) continue;
 
                 if (msg.content) {
@@ -377,6 +390,14 @@ client.on('interactionCreate', async interaction => {
                 .setTimestamp();
 
             await interaction.channel.send({ embeds: [summaryEmbed] });
+
+            const questions = getMissingInfoQuestions(parsed);
+            if (questions.length > 0) {
+                await interaction.followUp({
+                    content: `⚠️ **ข้อมูลบางส่วนยังไม่ได้ระบุ:**\n• ${questions.join('\n• ')}`,
+                    ephemeral: true
+                });
+            }
 
             if (postData.botMessage) {
                 await postData.botMessage.delete().catch(() => {});
@@ -532,6 +553,14 @@ ${allTextCombined}
                 .setTimestamp();
 
             await interaction.channel.send({ embeds: [updatedEmbed] });
+
+            const questions = getMissingInfoQuestions(parsed);
+            if (questions.length > 0) {
+                await interaction.followUp({
+                    content: `⚠️ **ข้อมูลบางส่วนยังไม่ได้ระบุ:**\n• ${questions.join('\n• ')}`,
+                    ephemeral: true
+                });
+            }
 
             if (postData.updateBotMessage) {
                 await postData.updateBotMessage.delete().catch(() => {});
